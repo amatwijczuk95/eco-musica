@@ -8,13 +8,13 @@
   --accent: #ff5d73;      /* coral, color propio de la app */
   --accent2: #a46bff;     /* violeta */
   --radius: 10px;
-  --tab-h: 62px;
+  --tab-h: 56px;
   --mini-h: 60px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   overscroll-behavior: none; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
@@ -99,9 +99,11 @@ svg { width: 24px; height: 24px; fill: currentColor; display: block; }
 .is-playing .i-pause { display: block !important; }
 
 /* Barra de pestañas */
-#tabbar { position: fixed; left: 0; right: 0; bottom: 0; height: calc(var(--tab-h) + var(--safe-b)); padding-bottom: var(--safe-b);
-  display: flex; background: linear-gradient(to top, #000 55%, #000c); z-index: 20; max-width: 560px; margin: 0 auto; }
-.tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--muted); font-size: 11px; }
+#tabbar { position: fixed; left: 0; right: 0; bottom: 0; width: 100%; height: calc(var(--tab-h) + var(--safe-b));
+  padding: 0 max(env(safe-area-inset-right, 0px), 4px) var(--safe-b) max(env(safe-area-inset-left, 0px), 4px);
+  display: flex; background: rgba(0, 0, 0, .96); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  border-top: 1px solid #ffffff12; z-index: 20; }
+.tab { flex: 1; padding-top: 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--muted); font-size: 11px; }
 .tab.active { color: var(--text); }
 
 /* Mini reproductor */
