@@ -3,7 +3,7 @@
  * El reproductor de YouTube siempre queda visible (como portada), tal como piden sus términos. */
 (() => {
   'use strict';
-  const VERSION = '8';
+  const VERSION = '9';
 
   // ---------- Utilidades ----------
   const $ = (s, el = document) => el.querySelector(s);
@@ -16,6 +16,8 @@
   const decode = (s) => { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; };
   const fmt = (sec) => { sec = Math.max(0, Math.floor(sec || 0)); const m = Math.floor(sec / 60), s = sec % 60; return `${m}:${String(s).padStart(2, '0')}`; };
   const isoDur = (iso) => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ''); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
+  const fmtLong = (sec) => { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
+  const cs = (n) => `${n} ${n === 1 ? 'canción' : 'canciones'}`;
   const uid = () => Math.random().toString(36).slice(2, 10);
   let toastTimer;
   const toast = (msg) => { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 2200); };
@@ -31,13 +33,14 @@
     liked: store.get('liked', []),
     recent: store.get('recent', []),
     playlists: store.get('playlists', []),
+    plays: store.get('plays', {}),
     queue: [], index: -1, shuffle: false, repeat: 'off', // off | all | one
     order: [],
     current: null,
     playing: false,
     openList: null,
   };
-  const save = () => { store.set('liked', state.liked); store.set('recent', state.recent); store.set('playlists', state.playlists); };
+  const save = () => { store.set('liked', state.liked); store.set('recent', state.recent); store.set('playlists', state.playlists); store.set('plays', state.plays); };
   const isLiked = (id) => state.liked.some((t) => t.id === id);
 
   // ---------- Navegación ----------
@@ -65,10 +68,33 @@
     const h = new Date().getHours();
     $('#greeting').textContent = h < 6 ? 'Buenas noches' : h < 13 ? 'Buen día' : h < 20 ? 'Buenas tardes' : 'Buenas noches';
     $('#key-banner').classList.toggle('hidden', !!state.key);
+    // Tus playlists
+    const pls = [{ key: 'liked', name: 'Me gusta', n: state.liked.length }, ...state.playlists.map((p) => ({ key: 'pl:' + p.id, name: p.name, n: p.tracks.length, tracks: p.tracks }))]
+      .filter((p) => p.n > 0);
+    $('#sec-playlists').classList.toggle('hidden', !pls.length);
+    $('#home-playlists').innerHTML = pls.map((p) => `<button class="card" data-k="${esc(p.key)}">${coverHtml(p.key === 'liked' ? 'liked' : p.tracks)}<p>${esc(p.name)}</p><small>${cs(p.n)}</small></button>`).join('');
+    $$('#home-playlists .card').forEach((b) => b.addEventListener('click', () => openList(b.dataset.k)));
+    // Más escuchadas
+    const top = topTracks(10);
+    $('#sec-top').classList.toggle('hidden', top.length < 3);
+    $('#home-top').innerHTML = top.map((t, i) => `<button class="card" data-i="${i}"><div class="cv"><img src="${esc(t.thumb)}" alt="" loading="lazy"></div><p>${esc(t.title)}</p><small>${esc(t.artist)}</small></button>`).join('');
+    $$('#home-top .card').forEach((b) => b.addEventListener('click', () => playList(top, +b.dataset.i)));
     const items = state.recent.slice(0, 8);
     $('#recent-empty').classList.toggle('hidden', items.length > 0);
     $('#recent-grid').innerHTML = items.map((t, i) => `<button class="grid-item" data-i="${i}"><img src="${esc(t.thumb)}" alt=""><span>${esc(t.title)}</span></button>`).join('');
     $$('#recent-grid .grid-item').forEach((b) => b.addEventListener('click', () => playList(state.recent, +b.dataset.i)));
+  }
+
+  const HEART = '<svg viewBox="0 0 24 24"><path d="M12 21 10.6 19.7C5.4 15 2 11.9 2 8.1 2 5 4.4 2.6 7.5 2.6c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1C19.6 2.6 22 5 22 8.1c0 3.8-3.4 6.9-8.6 11.6z"/></svg>';
+  const NOTE = '<svg viewBox="0 0 24 24"><path d="M12 3v10.6A4 4 0 1 0 14 17V7h4V3z"/></svg>';
+  function coverHtml(src) {
+    if (src === 'liked') return `<div class="cv liked">${HEART}</div>`;
+    const imgs = [...new Set((src || []).map((t) => t.thumb))].slice(0, 4);
+    if (imgs.length >= 4) return `<div class="cv mosaic">${imgs.map((u) => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>`;
+    return `<div class="cv">${imgs[0] ? `<img src="${esc(imgs[0])}" alt="" loading="lazy">` : NOTE}</div>`;
+  }
+  function topTracks(n) {
+    return Object.values(state.plays).filter((p) => p.n >= 2).sort((a, b) => b.n - a.n).slice(0, n).map((p) => p.t);
   }
 
   // ---------- Búsqueda (YouTube Data API v3) ----------
@@ -142,8 +168,14 @@
     const status = $('#search-status');
     if (!state.key) { status.textContent = 'Primero configurá tu clave de YouTube (ícono de ajustes en Inicio).'; openKeySheet(); return; }
     store.set('searches', [q, ...store.get('searches', []).filter((h) => h.toLowerCase() !== q.toLowerCase())].slice(0, 20));
-    status.textContent = 'Buscando…';
-    $('#search-results').innerHTML = '';
+    const cache = store.get('cache', {});
+    const hit = cache[q.toLowerCase()];
+    if (hit && Date.now() - hit.at < 12 * 3600e3) { // 12 h: no gasta cuota
+      lastResults = hit.items; status.textContent = ''; renderTracks($('#search-results'), lastResults); return;
+    }
+    status.textContent = '';
+    $('#search-results').innerHTML = Array.from({ length: 8 }, () => '<li class="track skel"><div class="thumb"></div><div class="meta"><div class="bar" style="width:70%"></div><div class="bar" style="width:40%"></div></div></li>').join('');
+    if (!navigator.onLine) { $('#search-results').innerHTML = ''; status.textContent = 'Sin conexión a internet.'; return; }
     try {
       const p = new URLSearchParams({ part: 'snippet', type: 'video', videoCategoryId: '10', videoEmbeddable: 'true', maxResults: '25', q, key: state.key, safeSearch: 'none' });
       const r = await fetch('https://www.googleapis.com/youtube/v3/search?' + p);
@@ -164,13 +196,23 @@
           const map = Object.fromEntries((d.items || []).map((v) => [v.id, isoDur(v.contentDetails?.duration)]));
           lastResults.forEach((t) => { t.dur = map[t.id] || 0; });
           renderTracks($('#search-results'), lastResults);
+          saveCache(q, lastResults);
         }).catch(() => {});
       }
+      saveCache(q, lastResults);
       status.textContent = lastResults.length ? '' : 'Sin resultados.';
       renderTracks($('#search-results'), lastResults);
     } catch (err) {
+      $('#search-results').innerHTML = '';
       status.textContent = explainError(err);
     }
+  }
+  function saveCache(q, items) {
+    const cache = store.get('cache', {});
+    cache[q.toLowerCase()] = { at: Date.now(), items };
+    const keys = Object.keys(cache).sort((a, b) => cache[b].at - cache[a].at);
+    keys.slice(40).forEach((k) => delete cache[k]);
+    store.set('cache', cache);
   }
 
   function apiError(data, status) {
@@ -204,7 +246,7 @@
     ul.innerHTML = tracks.map((t, i) => `
       <li class="track ${state.current?.id === t.id ? 'playing' : ''}" data-i="${i}">
         <img class="thumb" src="${esc(t.thumb)}" alt="" loading="lazy">
-        <div class="meta"><p class="t">${esc(t.title)}</p><p class="a">${esc(t.artist)}${t.dur ? ' · ' + fmt(t.dur) : ''}</p></div>
+        <div class="meta"><p class="t"><span class="eq"><i></i><i></i><i></i></span>${esc(t.title)}</p><p class="a">${esc(t.artist)}${t.dur ? ' · ' + fmt(t.dur) : ''}</p></div>
         <button class="icon-btn more" aria-label="Más opciones"><svg viewBox="0 0 24 24"><path d="M12 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg></button>
       </li>`).join('');
     $$('.track', ul).forEach((li) => {
@@ -214,7 +256,8 @@
     });
   }
   const refreshPlayingMarks = () => $$('.track').forEach((li) => {
-    li.classList.toggle('playing', !!state.current && $('.t', li).textContent === state.current.title);
+    const t = $('.t', li); if (!t) return;
+    li.classList.toggle('playing', !!state.current && t.textContent === state.current.title);
   });
 
   // ---------- Hoja de acciones ----------
@@ -233,6 +276,8 @@
       <button class="opt" data-a="next">⏭️ Reproducir a continuación</button>
       <button class="opt" data-a="queue">➕ Agregar a la cola</button>
       <button class="opt" data-a="pl">📁 Agregar a playlist</button>
+      <button class="opt" data-a="artist">🎤 Más de ${esc(t.artist)}</button>
+      <button class="opt" data-a="share">📤 Compartir</button>
       ${ctx?.playlistId ? '<button class="opt" data-a="rm">🗑️ Quitar de esta playlist</button>' : ''}
     `, (s) => $$('.opt', s).forEach((b) => b.addEventListener('click', () => {
       const a = b.dataset.a;
@@ -240,6 +285,8 @@
       if (a === 'next') { addToQueue(t, true); toast('Sonará a continuación'); }
       if (a === 'queue') { addToQueue(t, false); toast('Agregada a la cola'); }
       if (a === 'pl') return choosePlaylist(t);
+      if (a === 'artist') { closeSheet(); setExpanded(false); show('search'); return runSearch(t.artist); }
+      if (a === 'share') { closeSheet(); return shareTrack(t); }
       if (a === 'rm') { const pl = state.playlists.find((p) => p.id === ctx.playlistId); pl.tracks = pl.tracks.filter((x) => x.id !== t.id); save(); openList('pl:' + pl.id); }
       closeSheet();
     })));
@@ -273,7 +320,74 @@
       };
     });
   }
-  $('#btn-new-playlist').addEventListener('click', () => newPlaylist());
+  $('#btn-new-playlist').addEventListener('click', () => openSheet(`
+      <h3>Agregar a tu biblioteca</h3>
+      <button class="opt" data-a="new">➕ Crear playlist vacía</button>
+      <button class="opt" data-a="yt">📥 Importar playlist de YouTube</button>
+    `, (s) => {
+      $('[data-a=new]', s).onclick = () => newPlaylist();
+      $('[data-a=yt]', s).onclick = importSheet;
+    }));
+
+  // ---------- Importar playlist de YouTube ----------
+  function importSheet() {
+    openSheet(`
+      <h3>Importar playlist de YouTube</h3>
+      <p>En YouTube, abrí la playlist, tocá Compartir → Copiar enlace y pegalo acá. Tiene que ser pública o no listada.</p>
+      <input type="text" id="imp-url" placeholder="https://youtube.com/playlist?list=…" autocapitalize="off" autocomplete="off" spellcheck="false">
+      <p id="imp-msg"></p>
+      <div class="row"><button class="pill ghost" data-x>Cancelar</button><button class="pill accent" data-ok>Importar</button></div>
+    `, (s) => {
+      $('[data-x]', s).onclick = closeSheet;
+      $('[data-ok]', s).onclick = async () => {
+        const raw = $('#imp-url').value.trim();
+        const m = /[?&]list=([\w-]+)/.exec(raw) || /^(PL|OL|RD|UU|FL)[\w-]+$/.exec(raw);
+        const msg = $('#imp-msg'), btn = $('[data-ok]', s);
+        if (!m) { msg.textContent = 'No encuentro el código de la playlist en ese enlace.'; return; }
+        if (!state.key) { msg.textContent = 'Primero configurá tu clave de YouTube en Ajustes.'; return; }
+        const listId = m[1] || m[0];
+        btn.disabled = true; btn.textContent = 'Importando…'; msg.textContent = '';
+        try {
+          const meta = await api('playlists', { part: 'snippet', id: listId });
+          const name = meta.items?.[0]?.snippet?.title || 'Playlist importada';
+          const tracks = []; let page = '';
+          do {
+            const d = await api('playlistItems', { part: 'snippet', playlistId: listId, maxResults: '50', pageToken: page });
+            for (const it of d.items || []) {
+              const sn = it.snippet, id = sn?.resourceId?.videoId;
+              if (!id || /^(private|deleted) video$/i.test(sn.title)) continue;
+              tracks.push({ id, title: cleanTitle(sn.title), artist: cleanArtist(sn.videoOwnerChannelTitle || sn.channelTitle || ''), thumb: sn.thumbnails?.high?.url || sn.thumbnails?.medium?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, dur: 0 });
+            }
+            page = d.nextPageToken || '';
+            msg.textContent = `Llevo ${cs(tracks.length)}…`;
+          } while (page && tracks.length < 500);
+          if (!tracks.length) throw new Error('La playlist está vacía o es privada.');
+          const pl = { id: uid(), name, tracks };
+          state.playlists.unshift(pl); save(); closeSheet();
+          toast(`Importadas ${cs(tracks.length)}`); openList('pl:' + pl.id);
+        } catch (err) {
+          btn.disabled = false; btn.textContent = 'Importar';
+          msg.textContent = /playlistNotFound|not.?found/i.test(err.reason + err.message) ? 'No encontré esa playlist. Fijate que sea pública o no listada.' : explainError(err);
+        }
+      };
+    });
+  }
+  async function api(endpoint, params) {
+    const p = new URLSearchParams({ ...params, key: state.key });
+    if (!params.pageToken) p.delete('pageToken');
+    const r = await fetch(`https://www.googleapis.com/youtube/v3/${endpoint}?` + p);
+    const d = await r.json();
+    if (!r.ok) throw apiError(d, r.status);
+    return d;
+  }
+
+  async function shareTrack(t) {
+    const url = 'https://youtu.be/' + t.id;
+    try {
+      if (navigator.share) await navigator.share({ title: t.title, text: `${t.title} · ${t.artist}`, url });
+      else { await navigator.clipboard.writeText(url); toast('Enlace copiado'); }
+    } catch {}
+  }
 
   function toggleLike(t) {
     if (isLiked(t.id)) { state.liked = state.liked.filter((x) => x.id !== t.id); toast('Quitada de Me gusta'); }
@@ -312,16 +426,92 @@
       const d = $('[data-del]', s); if (d) d.onclick = () => { state.key = ''; store.set('apiKey', ''); closeSheet(); renderHome(); };
     });
   }
-  $('#btn-settings').addEventListener('click', openKeySheet);
+  function openSettings() {
+    const bytes = JSON.stringify(localStorage).length;
+    openSheet(`
+      <h3>Ajustes</h3>
+      <p class="set-title">YouTube</p>
+      <div class="set-group">
+        <button class="opt" data-a="key">🔑 Clave de la API<small>${state.key ? 'Configurada' : 'Sin configurar'}</small></button>
+      </div>
+      <p class="set-title">Tus datos</p>
+      <div class="set-group">
+        <button class="opt" data-a="export">📤 Exportar copia de seguridad<small>Para pasar tu biblioteca a otro navegador o teléfono</small></button>
+        <button class="opt" data-a="import">📥 Restaurar copia de seguridad</button>
+        <button class="opt" data-a="cache">🧹 Borrar historial de búsquedas</button>
+      </div>
+      <p class="small">Eco · versión ${VERSION} · ${state.liked.length} me gusta · ${state.playlists.length} playlists · ${(bytes / 1024).toFixed(0)} KB usados</p>
+    `, (s) => {
+      $('[data-a=key]', s).onclick = openKeySheet;
+      $('[data-a=export]', s).onclick = exportBackup;
+      $('[data-a=import]', s).onclick = importBackup;
+      $('[data-a=cache]', s).onclick = () => { store.set('searches', []); store.set('cache', {}); toast('Historial borrado'); closeSheet(); };
+    });
+  }
+
+  // ---------- Copia de seguridad ----------
+  const b64e = (str) => btoa(unescape(encodeURIComponent(str)));
+  const b64d = (str) => decodeURIComponent(escape(atob(str)));
+  function backupCode() {
+    return 'ECO1:' + b64e(JSON.stringify({ v: 1, at: Date.now(), apiKey: state.key, liked: state.liked, playlists: state.playlists, recent: state.recent, plays: state.plays }));
+  }
+  function exportBackup() {
+    const code = backupCode();
+    openSheet(`
+      <h3>Exportar copia de seguridad</h3>
+      <p>Incluye tus Me gusta, playlists, recientes y tu clave. Copiá el código y pegalo en “Restaurar copia de seguridad” desde el otro navegador.</p>
+      <textarea readonly id="bk-code">${esc(code)}</textarea>
+      <div class="row"><button class="pill ghost" data-share>Compartir</button><button class="pill accent" data-copy>Copiar código</button></div>
+    `, (s) => {
+      $('[data-copy]', s).onclick = async () => {
+        try { await navigator.clipboard.writeText(code); toast('Código copiado'); }
+        catch { const ta = $('#bk-code'); ta.focus(); ta.select(); document.execCommand('copy'); toast('Código copiado'); }
+      };
+      $('[data-share]', s).onclick = async () => { try { await navigator.share({ title: 'Copia de seguridad de Eco', text: code }); } catch {} };
+      if (!navigator.share) $('[data-share]', s).remove();
+    });
+  }
+  function importBackup() {
+    openSheet(`
+      <h3>Restaurar copia de seguridad</h3>
+      <p>Pegá el código que exportaste. Se suma a lo que ya tenés, sin borrar nada.</p>
+      <textarea id="bk-in" placeholder="ECO1:…" autocapitalize="off" spellcheck="false"></textarea>
+      <p id="bk-msg" style="color:var(--accent)"></p>
+      <div class="row"><button class="pill ghost" data-paste>Pegar</button><button class="pill accent" data-ok>Restaurar</button></div>
+    `, (s) => {
+      $('[data-paste]', s).onclick = async () => { try { $('#bk-in').value = await navigator.clipboard.readText(); } catch { $('#bk-in').focus(); } };
+      $('[data-ok]', s).onclick = () => {
+        try {
+          const raw = $('#bk-in').value.trim().replace(/\s+/g, '');
+          if (!raw.startsWith('ECO1:')) throw new Error();
+          const d = JSON.parse(b64d(raw.slice(5)));
+          const byId = (a, b) => [...a, ...b.filter((x) => !a.some((y) => y.id === x.id))];
+          state.liked = byId(state.liked, d.liked || []);
+          state.recent = byId(state.recent, d.recent || []).slice(0, 50);
+          for (const p of d.playlists || []) {
+            const same = state.playlists.find((x) => x.id === p.id);
+            if (same) same.tracks = byId(same.tracks, p.tracks || []); else state.playlists.push(p);
+          }
+          for (const [id, p] of Object.entries(d.plays || {})) {
+            if (!state.plays[id] || state.plays[id].n < p.n) state.plays[id] = p;
+          }
+          if (d.apiKey && !state.key) { state.key = d.apiKey; store.set('apiKey', d.apiKey); }
+          save(); closeSheet(); renderHome(); toast('Copia restaurada ✓');
+        } catch { $('#bk-msg').textContent = 'Ese código no es válido. Copialo completo, empieza con ECO1:'; }
+      };
+    });
+  }
+
+  $('#btn-settings').addEventListener('click', openSettings);
   $('#btn-banner-key').addEventListener('click', openKeySheet);
 
   // ---------- Biblioteca ----------
   function renderLibrary() {
     const rows = [
-      { key: 'liked', name: 'Me gusta', sub: `Playlist · ${state.liked.length} canciones`, cover: '<div class="lib-cover liked"><svg viewBox="0 0 24 24"><path d="M12 21 10.6 19.7C5.4 15 2 11.9 2 8.1 2 5 4.4 2.6 7.5 2.6c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1C19.6 2.6 22 5 22 8.1c0 3.8-3.4 6.9-8.6 11.6z"/></svg></div>' },
-      { key: 'recent', name: 'Recientes', sub: `${state.recent.length} canciones`, cover: '<div class="lib-cover"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.4 3.5 2.1-.8 1.3L11 13V7h2z"/></svg></div>' },
-      ...state.playlists.map((p) => ({ key: 'pl:' + p.id, name: p.name, sub: `Playlist · ${p.tracks.length} canciones`,
-        cover: `<div class="lib-cover">${p.tracks[0] ? `<img src="${esc(p.tracks[0].thumb)}" alt="">` : '<svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'}</div>` })),
+      { key: 'liked', name: 'Me gusta', sub: `Playlist · ${cs(state.liked.length)}`, cover: '<div class="lib-cover liked"><svg viewBox="0 0 24 24"><path d="M12 21 10.6 19.7C5.4 15 2 11.9 2 8.1 2 5 4.4 2.6 7.5 2.6c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1C19.6 2.6 22 5 22 8.1c0 3.8-3.4 6.9-8.6 11.6z"/></svg></div>' },
+      { key: 'recent', name: 'Recientes', sub: `${cs(state.recent.length)}`, cover: '<div class="lib-cover"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.4 3.5 2.1-.8 1.3L11 13V7h2z"/></svg></div>' },
+      ...state.playlists.map((p) => ({ key: 'pl:' + p.id, name: p.name, sub: `Playlist · ${cs(p.tracks.length)}`,
+        cover: coverHtml(p.tracks).replace('class="cv', 'class="lib-cover cv') })),
     ];
     $('#lib-list').innerHTML = rows.map((r) => `<li><button class="lib-item" data-k="${esc(r.key)}">${r.cover}<div><p class="t">${esc(r.name)}</p><p class="a">${esc(r.sub)}</p></div></button></li>`).join('');
     $$('#lib-list .lib-item').forEach((b) => b.addEventListener('click', () => openList(b.dataset.k)));
@@ -338,12 +528,22 @@
     const d = listData(key); if (!d) return show('library');
     state.openList = key;
     $('#list-title').textContent = d.title;
-    $('#list-meta').textContent = `${d.tracks.length} canciones`;
+    $('#list-meta').textContent = `${cs(d.tracks.length)}`;
     const cover = $('#list-cover');
     cover.className = 'list-cover' + (key === 'liked' ? ' lib-cover liked' : '');
     cover.innerHTML = key === 'liked' ? '<svg viewBox="0 0 24 24"><path d="M12 21 10.6 19.7C5.4 15 2 11.9 2 8.1 2 5 4.4 2.6 7.5 2.6c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1C19.6 2.6 22 5 22 8.1c0 3.8-3.4 6.9-8.6 11.6z"/></svg>'
-      : d.tracks[0] ? `<img src="${esc(d.tracks[0].thumb)}" alt="">` : '';
+      : coverHtml(d.tracks).replace(/^<div class="cv[^"]*">|<\/div>$/g, '');
+    if (key !== 'liked' && new Set(d.tracks.map((t) => t.thumb)).size >= 4) cover.classList.add('mosaic');
     $('#btn-list-delete').classList.toggle('hidden', !d.playlistId);
+    $('#btn-list-rename').classList.toggle('hidden', !d.playlistId);
+    $('#list-meta').textContent = `${cs(d.tracks.length)}` + (d.tracks.some((t) => t.dur) ? ' · ' + fmtLong(d.tracks.reduce((a, t) => a + (t.dur || 0), 0)) : '');
+    $('#btn-list-rename').onclick = () => {
+      const pl = state.playlists.find((p) => p.id === d.playlistId);
+      openSheet(`<h3>Renombrar playlist</h3><input type="text" id="rn" maxlength="60" value="${esc(pl.name)}"><div class="row"><button class="pill ghost" data-x>Cancelar</button><button class="pill accent" data-ok>Guardar</button></div>`, (s) => {
+        $('#rn').focus(); $('[data-x]', s).onclick = closeSheet;
+        $('[data-ok]', s).onclick = () => { pl.name = $('#rn').value.trim() || pl.name; save(); closeSheet(); openList(key); };
+      });
+    };
     $('#btn-list-play').onclick = () => d.tracks.length && (setShuffle(false), playList(d.tracks, 0));
     $('#btn-list-shuffle').onclick = () => d.tracks.length && (setShuffle(true), playList(d.tracks, Math.floor(Math.random() * d.tracks.length)));
     $('#btn-list-delete').onclick = () => {
@@ -380,6 +580,7 @@
   }
   const currentTrack = () => state.queue[state.order[state.index]];
   function next(auto) {
+    if (auto && sleepEndOfTrack) { setSleep(0); state.playing = false; updatePlayState(); toast('Temporizador: música pausada'); return; }
     if (state.repeat === 'one' && auto) return seekTo(0), player.playVideo();
     if (state.index < state.order.length - 1) state.index++;
     else if (state.repeat === 'all' || !auto) state.index = 0;
@@ -402,23 +603,89 @@
     b.style.position = 'relative'; b.dataset.one = state.repeat === 'one' ? '1' : '';
     toast({ off: 'Repetir desactivado', all: 'Repetir todo', one: 'Repetir esta canción' }[state.repeat]);
   });
-  $('#btn-queue').addEventListener('click', () => {
+  $('#btn-queue').addEventListener('click', openQueue);
+  function openQueue() {
     const upcoming = state.order.slice(state.index + 1).map((qi) => state.queue[qi]);
-    openSheet(`<h3>A continuación</h3>${upcoming.length ? '' : '<p>No hay más canciones en la cola.</p>'}<ul class="track-list" id="q-list"></ul>`, () => {
-      const ul = $('#q-list');
-      ul.innerHTML = upcoming.map((t, k) => `<li class="track" data-k="${k}"><img class="thumb" src="${esc(t.thumb)}" alt=""><div class="meta"><p class="t">${esc(t.title)}</p><p class="a">${esc(t.artist)}</p></div></li>`).join('');
-      $$('.track', ul).forEach((li) => li.addEventListener('click', () => { state.index += +li.dataset.k + 1; playCurrent(); closeSheet(); }));
+    const c = state.current;
+    const X = '<svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/></svg>';
+    openSheet(`
+      ${c ? `<p class="set-title">Sonando ahora</p><div class="track q-now"><img class="thumb" src="${esc(c.thumb)}" alt=""><div class="meta"><p class="t">${esc(c.title)}</p><p class="a">${esc(c.artist)}</p></div></div>` : ''}
+      <div style="display:flex;align-items:center;justify-content:space-between"><p class="set-title">A continuación · ${upcoming.length}</p>${upcoming.length ? '<button class="pill ghost" data-clear style="padding:4px 12px;font-size:12px;margin-top:12px">Vaciar</button>' : ''}</div>
+      ${upcoming.length ? '' : '<p>No hay más canciones en la cola.</p>'}
+      <ul class="track-list" id="q-list">${upcoming.map((t, k) => `<li class="q-item" data-k="${k}"><div class="track"><img class="thumb" src="${esc(t.thumb)}" alt="" loading="lazy"><div class="meta"><p class="t">${esc(t.title)}</p><p class="a">${esc(t.artist)}</p></div></div><button class="icon-btn" data-rm aria-label="Quitar">${X}</button></li>`).join('')}</ul>
+    `, (s) => {
+      $$('.q-item', s).forEach((li) => {
+        const k = +li.dataset.k;
+        $('.track', li).addEventListener('click', () => { state.index += k + 1; playCurrent(); closeSheet(); });
+        $('[data-rm]', li).addEventListener('click', () => { state.order.splice(state.index + 1 + k, 1); saveSession(); openQueue(); });
+      });
+      const cl = $('[data-clear]', s); if (cl) cl.onclick = () => { state.order.splice(state.index + 1); saveSession(); openQueue(); };
+    });
+  }
+
+  // ---------- Temporizador ----------
+  let sleepTimer = null, sleepAt = 0, sleepEndOfTrack = false, sleepTick = null;
+  function setSleep(min) {
+    clearTimeout(sleepTimer); clearInterval(sleepTick); sleepEndOfTrack = false; sleepAt = 0;
+    if (min === 'end') sleepEndOfTrack = true;
+    else if (min > 0) {
+      sleepAt = Date.now() + min * 60e3;
+      sleepTimer = setTimeout(() => { player?.pauseVideo(); setSleep(0); toast('Temporizador: música pausada'); }, min * 60e3);
+      sleepTick = setInterval(updateSleepLabel, 15e3);
+    }
+    updateSleepLabel();
+  }
+  function updateSleepLabel() {
+    const on = sleepEndOfTrack || sleepAt > 0;
+    $('#btn-timer').classList.toggle('on', on);
+    $('#timer-label').textContent = sleepEndOfTrack ? 'Al terminar' : sleepAt ? Math.max(1, Math.round((sleepAt - Date.now()) / 60e3)) + ' min' : 'Temporizador';
+  }
+  $('#btn-timer').addEventListener('click', () => {
+    const opts = [[15, '15 minutos'], [30, '30 minutos'], [45, '45 minutos'], [60, '1 hora'], [90, '1 h 30 min'], ['end', 'Al terminar esta canción']];
+    openSheet(`<h3>Apagar la música en…</h3>${opts.map(([v, l]) => `<button class="opt" data-v="${v}">⏱️ ${l}</button>`).join('')}${sleepAt || sleepEndOfTrack ? '<button class="opt" data-v="0">✖️ Desactivar temporizador</button>' : ''}`, (s) => {
+      $$('.opt', s).forEach((b) => b.onclick = () => {
+        const v = b.dataset.v; setSleep(v === 'end' ? 'end' : +v); closeSheet();
+        toast(v === '0' ? 'Temporizador desactivado' : 'Temporizador activado');
+      });
     });
   });
+  $('#btn-addpl').addEventListener('click', () => state.current && choosePlaylist(state.current));
+  $('#btn-share').addEventListener('click', () => state.current && shareTrack(state.current));
 
   // ---------- Reproductor de YouTube ----------
   let player = null, playerReady = false, pendingId = null;
+  // Sesión: retomar la última canción y la cola al volver a abrir
+  function saveSession() {
+    if (!state.current) return;
+    let pos = 0; try { pos = player?.getCurrentTime?.() || 0; } catch {}
+    store.set('session', { queue: state.queue, order: state.order, index: state.index, pos, shuffle: state.shuffle, repeat: state.repeat });
+  }
+  setInterval(() => state.playing && saveSession(), 5000);
+  addEventListener('pagehide', saveSession);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && saveSession());
+  let resumeAt = 0;
+  function restoreSession() {
+    const ss = store.get('session', null);
+    if (!ss || !ss.queue?.length) return;
+    state.queue = ss.queue; state.order = ss.order; state.index = ss.index;
+    state.shuffle = !!ss.shuffle; $('#btn-shuffle').classList.toggle('on', state.shuffle);
+    state.repeat = ss.repeat || 'off'; $('#btn-repeat').classList.toggle('on', state.repeat !== 'off'); $('#btn-repeat').dataset.one = state.repeat === 'one' ? '1' : '';
+    const t = currentTrack(); if (!t) return;
+    state.current = t; resumeAt = ss.pos || 0;
+    pendingCue = t.id;
+    showTrackUI(t);
+  }
+  let pendingCue = null;
   window.onYouTubeIframeAPIReady = () => {
     player = new YT.Player('yt-player', {
       width: '100%', height: '100%',
       playerVars: { playsinline: 1, controls: 0, rel: 0, modestbranding: 1, iv_load_policy: 3, fs: 0, disablekb: 1, origin: location.origin },
       events: {
-        onReady: () => { playerReady = true; if (pendingId) { player.loadVideoById(pendingId); pendingId = null; } },
+        onReady: () => {
+          playerReady = true;
+          if (pendingId) { player.loadVideoById(pendingId); pendingId = null; }
+          else if (pendingCue) { player.cueVideoById(pendingCue, resumeAt); pendingCue = null; }
+        },
         onStateChange: (e) => {
           if (e.data === YT.PlayerState.PLAYING) { state.playing = true; updatePlayState(); }
           if (e.data === YT.PlayerState.PAUSED) { state.playing = false; updatePlayState(); }
@@ -435,7 +702,14 @@
     state.current = t;
     if (playerReady) player.loadVideoById(t.id); else pendingId = t.id;
     // recientes
-    state.recent = [t, ...state.recent.filter((x) => x.id !== t.id)].slice(0, 50); save();
+    state.recent = [t, ...state.recent.filter((x) => x.id !== t.id)].slice(0, 50);
+    const pc = state.plays[t.id] || { t, n: 0 }; pc.n++; pc.t = t; state.plays[t.id] = pc;
+    const ids = Object.keys(state.plays); if (ids.length > 300) ids.sort((a, b) => state.plays[a].n - state.plays[b].n).slice(0, ids.length - 300).forEach((k) => delete state.plays[k]);
+    save(); saveSession();
+    pendingCue = null;
+    showTrackUI(t);
+  }
+  function showTrackUI(t) {
     $('#mini').classList.remove('hidden');
     $('#np-title').textContent = $('#mini-title').textContent = t.title;
     $('#np-artist').textContent = $('#mini-artist').textContent = t.artist;
@@ -449,6 +723,7 @@
   function seekTo(sec) { player && player.seekTo(sec, true); }
   function updatePlayState() {
     [$('#btn-play'), $('#mini-play')].forEach((b) => b.classList.toggle('is-playing', state.playing));
+    document.body.classList.toggle('paused', !state.playing);
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = state.playing ? 'playing' : 'paused';
   }
   function updateLikeBtn() { $('#btn-like').classList.toggle('on', !!state.current && isLiked(state.current.id)); }
@@ -531,7 +806,15 @@
   $('#player-sheet').addEventListener('transitionend', placePlayer);
   window.addEventListener('resize', placePlayer);
   window.addEventListener('orientationchange', () => setTimeout(placePlayer, 300));
-  $('#mini-open').addEventListener('click', () => setExpanded(true));
+  $('#mini-open').addEventListener('click', () => { if (!miniSwiped) setExpanded(true); });
+  let mx = null, miniSwiped = false;
+  $('#mini').addEventListener('touchstart', (e) => { mx = e.touches[0].clientX; miniSwiped = false; }, { passive: true });
+  $('#mini').addEventListener('touchmove', (e) => { if (mx == null) return; const dx = e.touches[0].clientX - mx; if (Math.abs(dx) > 10) $('#mini').style.transform = `translateX(${dx * 0.4}px)`; }, { passive: true });
+  $('#mini').addEventListener('touchend', (e) => {
+    if (mx == null) return;
+    const dx = e.changedTouches[0].clientX - mx; mx = null; $('#mini').style.transform = '';
+    if (Math.abs(dx) > 70) { miniSwiped = true; dx < 0 ? next(false) : prev(); setTimeout(() => { miniSwiped = false; }, 400); }
+  });
   $('#btn-collapse').addEventListener('click', () => setExpanded(false));
   // deslizar hacia abajo para cerrar
   let ty = null;
@@ -567,5 +850,7 @@
     }).catch(() => {}));
   }
 
+  restoreSession();
+  updatePlayState();
   renderHome();
 })();
