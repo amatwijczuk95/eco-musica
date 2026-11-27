@@ -3,7 +3,7 @@
  * El reproductor de YouTube siempre queda visible (como portada), tal como piden sus términos. */
 (() => {
   'use strict';
-  const VERSION = '7';
+  const VERSION = '8';
 
   // ---------- Utilidades ----------
   const $ = (s, el = document) => el.querySelector(s);
