@@ -3,6 +3,7 @@
  * El reproductor de YouTube siempre queda visible (como portada), tal como piden sus términos. */
 (() => {
   'use strict';
+  const VERSION = '5';
 
   // ---------- Utilidades ----------
   const $ = (s, el = document) => el.querySelector(s);
@@ -147,7 +148,7 @@
       const p = new URLSearchParams({ part: 'snippet', type: 'video', videoCategoryId: '10', videoEmbeddable: 'true', maxResults: '25', q, key: state.key, safeSearch: 'none' });
       const r = await fetch('https://www.googleapis.com/youtube/v3/search?' + p);
       const data = await r.json();
-      if (!r.ok) throw new Error(data?.error?.message || 'Error ' + r.status);
+      if (!r.ok) throw apiError(data, r.status);
       const items = (data.items || []).filter((it) => it.id?.videoId);
       lastResults = items.map((it) => ({
         id: it.id.videoId,
@@ -168,9 +169,34 @@
       status.textContent = lastResults.length ? '' : 'Sin resultados.';
       renderTracks($('#search-results'), lastResults);
     } catch (err) {
-      status.textContent = /quota/i.test(err.message) ? 'Se agotó la cuota diaria de búsquedas de tu clave. Se renueva cada día.'
-        : /key/i.test(err.message) ? 'La clave de YouTube no es válida. Revisala en Ajustes.' : 'No se pudo buscar: ' + err.message;
+      status.textContent = explainError(err);
     }
+  }
+
+  function apiError(data, status) {
+    const e = data?.error || {};
+    const err = new Error(e.message || 'Error ' + status);
+    err.reason = e.errors?.[0]?.reason || e.details?.find?.((d) => d.reason)?.reason || e.status || '';
+    return err;
+  }
+  function explainError(err) {
+    const m = (err.reason + ' ' + err.message).toLowerCase();
+    const raw = ` (Google dice: “${err.message}”)`;
+    if (/quota/.test(m)) return 'Se agotó la cuota diaria de búsquedas de tu clave. Se renueva a la medianoche de EE. UU. (2 o 3 AM en Argentina).';
+    if (/referer|referrer/.test(m)) return 'Tu clave tiene una restricción de sitio web que no coincide. En Google Cloud, en la clave, revisá que diga exactamente https://amatwijczuk95.github.io/* y esperá 5 minutos.' + raw;
+    if (/accessnotconfigured|has not been used|disabled|service_disabled/.test(m)) return 'La YouTube Data API v3 no está habilitada en el proyecto de esa clave. Habilitala en Google Cloud y esperá unos minutos.' + raw;
+    if (/api_key_service_blocked|blocked/.test(m)) return 'La clave no tiene permiso para YouTube Data API v3. En “Restricciones de API” de la clave, marcá YouTube Data API v3.' + raw;
+    if (/keyinvalid|api key not valid|api_key_invalid|badrequest/.test(m)) return 'La clave no es válida. Copiala de nuevo desde Google Cloud (empieza con “AIza”) y pegala en Ajustes.' + raw;
+    if (err instanceof TypeError) return 'No hay conexión con YouTube. Revisá tu internet.';
+    return 'No se pudo buscar.' + raw;
+  }
+  async function testKey(key) {
+    try {
+      const r = await fetch('https://www.googleapis.com/youtube/v3/videos?' + new URLSearchParams({ part: 'id', id: 'jNQXAC9IVRw', key }));
+      const d = await r.json();
+      if (!r.ok) throw apiError(d, r.status);
+      return null;
+    } catch (err) { return explainError(err); }
   }
 
   // ---------- Listas de canciones ----------
@@ -269,9 +295,20 @@
       <label for="key-input">Clave</label>
       <input type="password" id="key-input" value="${esc(state.key)}" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div class="row">${state.key ? '<button class="pill ghost" data-del>Borrar</button>' : ''}<button class="pill" data-ok>Guardar</button></div>
-      <p class="small">Cada búsqueda gasta 101 de las 10.000 unidades diarias gratis (unas 95 búsquedas por día).</p>
+      <p id="key-msg" style="color:var(--accent)"></p>
+      <p class="small">Versión ${VERSION}. Cada búsqueda gasta 101 de las 10.000 unidades diarias gratis (unas 95 búsquedas por día).</p>
     `, (s) => {
-      $('[data-ok]', s).onclick = () => { state.key = $('#key-input').value.trim(); store.set('apiKey', state.key); closeSheet(); renderHome(); toast(state.key ? 'Clave guardada' : 'Clave borrada'); };
+      $('[data-ok]', s).onclick = async () => {
+        const key = $('#key-input').value.replace(/\s+/g, '');
+        if (!key) return;
+        const btn = $('[data-ok]', s), msg = $('#key-msg');
+        btn.disabled = true; btn.textContent = 'Probando…'; msg.textContent = '';
+        const problem = await testKey(key);
+        state.key = key; store.set('apiKey', key); renderHome();
+        btn.disabled = false; btn.textContent = 'Guardar';
+        if (problem) { msg.textContent = '⚠️ Guardada, pero no funciona todavía: ' + problem; msg.style.color = 'var(--accent)'; }
+        else { closeSheet(); toast('Clave guardada y funcionando ✓'); }
+      };
       const d = $('[data-del]', s); if (d) d.onclick = () => { state.key = ''; store.set('apiKey', ''); closeSheet(); renderHome(); };
     });
   }
@@ -502,7 +539,14 @@
   $('#player-sheet').addEventListener('touchend', (e) => { if (ty != null && e.changedTouches[0].clientY - ty > 90 && !e.target.closest('.progress')) setExpanded(false); ty = null; });
 
   // ---------- PWA ----------
-  if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded && !state.playing) { reloaded = true; location.reload(); } });
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {}));
+  }
 
   renderHome();
 })();
