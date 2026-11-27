@@ -3,7 +3,7 @@
  * El reproductor de YouTube siempre queda visible (como portada), tal como piden sus términos. */
 (() => {
   'use strict';
-  const VERSION = '5';
+  const VERSION = '6';
 
   // ---------- Utilidades ----------
   const $ = (s, el = document) => el.querySelector(s);
@@ -537,6 +537,25 @@
   let ty = null;
   $('#player-sheet').addEventListener('touchstart', (e) => { ty = e.touches[0].clientY; }, { passive: true });
   $('#player-sheet').addEventListener('touchend', (e) => { if (ty != null && e.changedTouches[0].clientY - ty > 90 && !e.target.closest('.progress')) setExpanded(false); ty = null; });
+
+  // iOS en modo app a veces deja la ventana más corta que la pantalla y queda un hueco abajo.
+  // Medimos ese hueco y estiramos la barra inferior para taparlo.
+  function fixBottomGap() {
+    const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    const portrait = innerHeight > innerWidth;
+    let gap = 0;
+    if (standalone && portrait) {
+      const screenH = Math.max(screen.height, screen.width);
+      const d = screenH - innerHeight;
+      if (d > 0 && d < 140) gap = d;
+    }
+    document.documentElement.style.setProperty('--gap', gap + 'px');
+    placePlayer();
+  }
+  fixBottomGap();
+  addEventListener('resize', fixBottomGap);
+  addEventListener('orientationchange', () => setTimeout(fixBottomGap, 300));
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && setTimeout(fixBottomGap, 100));
 
   // ---------- PWA ----------
   if ('serviceWorker' in navigator) {
