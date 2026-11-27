@@ -58,7 +58,7 @@
   // ---------- Inicio ----------
   const QUICK = ['Éxitos en español', 'Rock nacional', 'Cumbia', 'Reggaetón', 'Lo-fi para estudiar', 'Pop 2026', 'Jazz', 'Electrónica'];
   $('#quick-chips').innerHTML = QUICK.map((q) => `<button class="chip">${esc(q)}</button>`).join('');
-  $$('#quick-chips .chip').forEach((c) => c.addEventListener('click', () => { $('#search-input').value = c.textContent; show('search'); search(c.textContent); }));
+  $$('#quick-chips .chip').forEach((c) => c.addEventListener('click', () => { show('search'); runSearch(c.textContent); }));
 
   function renderHome() {
     const h = new Date().getHours();
@@ -72,11 +72,75 @@
 
   // ---------- Búsqueda (YouTube Data API v3) ----------
   let lastResults = [];
-  $('#search-form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('#search-input').value.trim(); if (q) { $('#search-input').blur(); search(q); } });
+  $('#search-form').addEventListener('submit', (e) => { e.preventDefault(); const q = $('#search-input').value.trim(); if (q) runSearch(q); });
+  function runSearch(q) { $('#search-input').value = q; $('#search-input').blur(); hideSuggest(); search(q); }
+
+  // ---------- Sugerencias mientras escribís ----------
+  // Mezcla tus búsquedas anteriores con las sugerencias de YouTube (no gastan cuota de la API).
+  const ICON_HIST = '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.4 3.5 2.1-.8 1.3L11 13V7h2z"/></svg>';
+  const ICON_SRCH = '<svg viewBox="0 0 24 24"><path d="M10 4a6 6 0 1 0 3.9 10.6l4.8 4.8 1.4-1.4-4.8-4.8A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></svg>';
+  const ICON_FILL = '<svg viewBox="0 0 24 24"><path d="M7 7h8.6L6.3 16.3l1.4 1.4L17 8.4V17h2V5H7z"/></svg>';
+  let sugTimer, sugSeq = 0, sugItems = [], sugSel = -1;
+  const hideSuggest = () => { $('#suggest').classList.add('hidden'); sugSel = -1; };
+  const histMatches = (q) => store.get('searches', []).filter((h) => !q || h.toLowerCase().startsWith(q.toLowerCase())).slice(0, q ? 3 : 6);
+  function renderSuggest(q, remote) {
+    const hist = histMatches(q);
+    const seen = new Set(hist.map((h) => h.toLowerCase()));
+    sugItems = [...hist.map((t) => ({ t, h: 1 })), ...remote.filter((t) => !seen.has(t.toLowerCase())).map((t) => ({ t }))].slice(0, 8);
+    const ul = $('#suggest');
+    if (!sugItems.length) return hideSuggest();
+    const ql = q.toLowerCase();
+    ul.innerHTML = sugItems.map((it, i) => {
+      const lbl = q && it.t.toLowerCase().startsWith(ql) ? esc(it.t.slice(0, q.length)) + '<b>' + esc(it.t.slice(q.length)) + '</b>' : esc(it.t);
+      return `<li data-i="${i}" class="${i === sugSel ? 'sel' : ''}">${it.h ? ICON_HIST : ICON_SRCH}<span>${lbl}</span><button class="icon-btn fill" aria-label="Completar">${ICON_FILL}</button></li>`;
+    }).join('');
+    ul.classList.remove('hidden');
+    $$('li', ul).forEach((li) => {
+      const it = sugItems[+li.dataset.i];
+      li.addEventListener('pointerdown', (e) => e.preventDefault()); // que no se cierre el teclado antes del toque
+      li.addEventListener('click', (e) => {
+        if (e.target.closest('.fill')) { const inp = $('#search-input'); inp.value = it.t + ' '; inp.focus(); return fetchSuggest(); }
+        runSearch(it.t);
+      });
+    });
+  }
+  function fetchSuggest() {
+    const q = $('#search-input').value.trim();
+    clearTimeout(sugTimer);
+    if (!q) return renderSuggest('', []);
+    renderSuggest(q, sugItems.filter((it) => !it.h && it.t.toLowerCase().startsWith(q.toLowerCase())).map((it) => it.t));
+    sugTimer = setTimeout(() => {
+      const id = ++sugSeq, cb = '__ecoSug' + id, s = document.createElement('script');
+      const done = () => { delete window[cb]; s.remove(); };
+      window[cb] = (data) => {
+        done();
+        if (id !== sugSeq || $('#search-input').value.trim() !== q) return; // respuesta vieja
+        const list = (data?.[1] || []).map((x) => (Array.isArray(x) ? x[0] : x)).filter(Boolean);
+        renderSuggest(q, list);
+      };
+      s.onerror = done;
+      s.src = 'https://suggestqueries.google.com/complete/search?client=youtube&ds=yt&hl=es&gl=AR&ie=utf-8&oe=utf-8&q=' + encodeURIComponent(q) + '&callback=' + cb;
+      document.head.appendChild(s);
+    }, 120);
+  }
+  const inp = $('#search-input');
+  inp.addEventListener('input', () => { sugSel = -1; fetchSuggest(); });
+  inp.addEventListener('focus', fetchSuggest);
+  inp.addEventListener('blur', () => setTimeout(hideSuggest, 150));
+  inp.addEventListener('keydown', (e) => {
+    if (!sugItems.length || $('#suggest').classList.contains('hidden')) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); sugSel = (sugSel + (e.key === 'ArrowDown' ? 1 : -1) + sugItems.length + 1) % (sugItems.length + 1) - 0;
+      if (sugSel === sugItems.length) sugSel = -1;
+      $$('#suggest li').forEach((li, i) => li.classList.toggle('sel', i === sugSel));
+    } else if (e.key === 'Enter' && sugSel >= 0) { e.preventDefault(); runSearch(sugItems[sugSel].t); }
+    else if (e.key === 'Escape') hideSuggest();
+  });
 
   async function search(q) {
     const status = $('#search-status');
     if (!state.key) { status.textContent = 'Primero configurá tu clave de YouTube (ícono de ajustes en Inicio).'; openKeySheet(); return; }
+    store.set('searches', [q, ...store.get('searches', []).filter((h) => h.toLowerCase() !== q.toLowerCase())].slice(0, 20));
     status.textContent = 'Buscando…';
     $('#search-results').innerHTML = '';
     try {
