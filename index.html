@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Eco</title>
+  <meta name="theme-color" content="#0b0b10">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Eco">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <main id="views">
+      <!-- INICIO -->
+      <section class="view active" id="view-home">
+        <header class="topbar">
+          <h1 id="greeting">Hola</h1>
+          <button class="icon-btn" id="btn-settings" aria-label="Ajustes">
+            <svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7zm7.4-2.5a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1l-.4-2.6h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5z"/></svg>
+          </button>
+        </header>
+        <div id="key-banner" class="banner hidden">
+          <p>Para buscar música necesitás una clave gratuita de la API de YouTube.</p>
+          <button class="pill" id="btn-banner-key">Configurar</button>
+        </div>
+        <div class="chips" id="quick-chips"></div>
+        <h2 class="section-title">Escuchado recientemente</h2>
+        <div class="grid" id="recent-grid"></div>
+        <p class="empty" id="recent-empty">Todavía no escuchaste nada. Buscá una canción para empezar.</p>
+      </section>
+
+      <!-- BUSCAR -->
+      <section class="view" id="view-search">
+        <header class="topbar"><h1>Buscar</h1></header>
+        <form id="search-form" class="search-box" autocomplete="off">
+          <svg viewBox="0 0 24 24"><path d="M10 4a6 6 0 1 0 3.9 10.6l4.8 4.8 1.4-1.4-4.8-4.8A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></svg>
+          <input id="search-input" type="search" placeholder="¿Qué querés escuchar?" enterkeyhint="search">
+        </form>
+        <div id="search-status" class="empty"></div>
+        <ul class="track-list" id="search-results"></ul>
+      </section>
+
+      <!-- BIBLIOTECA -->
+      <section class="view" id="view-library">
+        <header class="topbar">
+          <h1>Tu biblioteca</h1>
+          <button class="icon-btn" id="btn-new-playlist" aria-label="Nueva playlist">
+            <svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+          </button>
+        </header>
+        <ul class="lib-list" id="lib-list"></ul>
+      </section>
+
+      <!-- PLAYLIST / LISTA -->
+      <section class="view" id="view-list">
+        <header class="topbar">
+          <button class="icon-btn" id="btn-back" aria-label="Volver">
+            <svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>
+          </button>
+          <span></span>
+        </header>
+        <div class="list-hero">
+          <div class="list-cover" id="list-cover"></div>
+          <div>
+            <h1 id="list-title"></h1>
+            <p class="muted" id="list-meta"></p>
+          </div>
+        </div>
+        <div class="list-actions">
+          <button class="play-fab" id="btn-list-play" aria-label="Reproducir">
+            <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          </button>
+          <button class="icon-btn" id="btn-list-shuffle" aria-label="Aleatorio">
+            <svg viewBox="0 0 24 24"><path d="M14 4h6v6l-2.3-2.3-3.3 3.3-1.4-1.4 3.3-3.3zM4 5.4 5.4 4 20 18.6 18.6 20zM14.6 13.2l1.4 1.4 1.7 1.7L20 14v6h-6l2.3-2.3-1.7-1.7-1.4-1.4z"/></svg>
+          </button>
+          <button class="icon-btn hidden" id="btn-list-delete" aria-label="Borrar playlist">
+            <svg viewBox="0 0 24 24"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z"/></svg>
+          </button>
+        </div>
+        <ul class="track-list" id="list-tracks"></ul>
+      </section>
+    </main>
+
+    <!-- Reproductor: el reproductor de YouTube queda visible como "portada" -->
+    <div id="player-sheet" class="collapsed" aria-hidden="true">
+      <header class="sheet-top">
+        <button class="icon-btn" id="btn-collapse" aria-label="Minimizar">
+          <svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <span class="muted small">Reproduciendo</span>
+        <button class="icon-btn" id="btn-queue" aria-label="Cola">
+          <svg viewBox="0 0 24 24"><path d="M3 6h12v2H3zm0 5h12v2H3zm0 5h8v2H3zm14-5v6.3a3 3 0 1 0 2 2.7V9h3V7h-5z"/></svg>
+        </button>
+      </header>
+      <div class="art-slot" id="art-slot"></div>
+      <div class="sheet-info">
+        <div class="titles">
+          <h2 id="np-title">—</h2>
+          <p class="muted" id="np-artist"></p>
+        </div>
+        <button class="icon-btn like" id="btn-like" aria-label="Me gusta">
+          <svg viewBox="0 0 24 24"><path d="M12 21 10.6 19.7C5.4 15 2 11.9 2 8.1 2 5 4.4 2.6 7.5 2.6c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1C19.6 2.6 22 5 22 8.1c0 3.8-3.4 6.9-8.6 11.6z"/></svg>
+        </button>
+      </div>
+      <div class="progress">
+        <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posición">
+        <div class="times"><span id="t-cur">0:00</span><span id="t-dur">0:00</span></div>
+      </div>
+      <div class="controls">
+        <button class="icon-btn" id="btn-shuffle" aria-label="Aleatorio">
+          <svg viewBox="0 0 24 24"><path d="M14 4h6v6l-2.3-2.3-3.3 3.3-1.4-1.4 3.3-3.3zM4 5.4 5.4 4 20 18.6 18.6 20zM14.6 13.2l1.4 1.4 1.7 1.7L20 14v6h-6l2.3-2.3-1.7-1.7-1.4-1.4z"/></svg>
+        </button>
+        <button class="icon-btn big" id="btn-prev" aria-label="Anterior">
+          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6L18 18V6z"/></svg>
+        </button>
+        <button class="play-fab large" id="btn-play" aria-label="Reproducir">
+          <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg class="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+        </button>
+        <button class="icon-btn big" id="btn-next" aria-label="Siguiente">
+          <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-repeat" aria-label="Repetir">
+          <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Contenedor fijo del reproductor de YouTube (se reposiciona con CSS, nunca se mueve en el DOM) -->
+    <div id="yt-wrap" class="mini"><div id="yt-player"></div></div>
+
+    <!-- Mini reproductor -->
+    <div id="mini" class="hidden">
+      <div class="mini-info" id="mini-open">
+        <p class="mini-title" id="mini-title"></p>
+        <p class="muted small" id="mini-artist"></p>
+      </div>
+      <button class="icon-btn" id="mini-play" aria-label="Reproducir/pausar">
+        <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+      </button>
+      <button class="icon-btn" id="mini-next" aria-label="Siguiente">
+        <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+      </button>
+      <div class="mini-progress"><div id="mini-bar"></div></div>
+    </div>
+
+    <!-- Navegación inferior -->
+    <nav id="tabbar">
+      <button class="tab active" data-view="home">
+        <svg viewBox="0 0 24 24"><path d="M12 3 3 10v11h6v-6h6v6h6V10z"/></svg><span>Inicio</span>
+      </button>
+      <button class="tab" data-view="search">
+        <svg viewBox="0 0 24 24"><path d="M10 4a6 6 0 1 0 3.9 10.6l4.8 4.8 1.4-1.4-4.8-4.8A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></svg><span>Buscar</span>
+      </button>
+      <button class="tab" data-view="library">
+        <svg viewBox="0 0 24 24"><path d="M4 3h2v18H4zm4 0h2v18H8zm4.5.8 1.9-.6 5.6 17-1.9.6z"/></svg><span>Biblioteca</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Hoja de acciones / diálogos -->
+  <div id="overlay" class="hidden"></div>
+  <div id="sheet" class="hidden"></div>
+  <div id="toast" class="hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
