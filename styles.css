@@ -121,7 +121,7 @@ svg { width: 24px; height: 24px; fill: currentColor; display: block; }
 #yt-wrap iframe, #yt-player { width: 100%; height: 100%; display: block; border: 0; }
 #yt-wrap.mini { width: 112px; height: 63px; }
 #yt-wrap.off { opacity: 0; pointer-events: none; width: 1px; height: 1px; left: 0; bottom: 0; }
-#yt-wrap.expanded { z-index: 31; border-radius: 10px; box-shadow: 0 20px 60px #000a; }
+#yt-wrap.expanded { z-index: 31; border-radius: 8px; box-shadow: 0 0 0 1px #ffffff14, 0 10px 30px #000; filter: none; }
 
 /* Hoja del reproductor */
 #player-sheet { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column;
@@ -130,7 +130,9 @@ svg { width: 24px; height: 24px; fill: currentColor; display: block; }
   transition: transform .3s ease; max-width: 560px; margin: 0 auto; }
 #player-sheet.collapsed { transform: translateY(110%); }
 .sheet-top { display: flex; align-items: center; justify-content: space-between; }
-.art-slot { width: 100%; aspect-ratio: 16 / 9; margin: 6vh 0 4vh; border-radius: 10px; }
+.art-slot { width: min(80%, 340px); aspect-ratio: 1; margin: 5vh auto 4vh; border-radius: 14px; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 40%, #1a1a22, #050507 75%); box-shadow: 0 24px 60px #000c, inset 0 0 0 1px #ffffff0d; }
+#art-slot { width: 88%; aspect-ratio: 16 / 9; border-radius: 8px; }
 .sheet-info { display: flex; align-items: center; gap: 12px; }
 .sheet-info .titles { flex: 1; min-width: 0; }
 .sheet-info h2 { margin: 0; font-size: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
