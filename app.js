@@ -3,7 +3,7 @@
  * El reproductor de YouTube siempre queda visible (como portada), tal como piden sus términos. */
 (() => {
   'use strict';
-  const VERSION = '9';
+  const VERSION = '10';
 
   // ---------- Utilidades ----------
   const $ = (s, el = document) => el.querySelector(s);
@@ -825,6 +825,7 @@
   // Medimos ese hueco y estiramos la barra inferior para taparlo.
   function fixBottomGap() {
     const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    document.documentElement.classList.toggle('in-browser', !standalone);
     const portrait = innerHeight > innerWidth;
     let gap = 0;
     if (standalone && portrait) {

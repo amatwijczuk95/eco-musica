@@ -1,5 +1,5 @@
 // Guarda la interfaz para que abra rápido y sin conexión. La música siempre viene de YouTube.
-const CACHE = 'eco-v9';
+const CACHE = 'eco-v10';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {

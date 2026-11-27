@@ -219,3 +219,15 @@ html { background: var(--bg); }
 .lib-cover.cv.mosaic { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; box-shadow: none; }
 .lib-cover.cv svg { width: 26px; height: 26px; }
 .set-group .opt { flex-direction: column; align-items: flex-start !important; gap: 0 !important; }
+
+/* v10: en el navegador (Brave/Safari con barra) dejar lugar abajo y compactar el reproductor */
+#player-sheet { overflow-y: auto; }
+.in-browser #player-sheet { padding-bottom: calc(var(--pb) + 96px); }
+.in-browser .art-slot { width: min(68%, 300px); margin: 3vh auto 2.5vh; }
+.in-browser .progress { margin-top: 12px; }
+.in-browser .controls { margin-top: 8px; }
+.in-browser .extras { margin-top: 12px; }
+.in-browser #tabbar { height: calc(var(--tab-h) + var(--pb) + 10px); padding-bottom: calc(var(--pb) + 10px); }
+.in-browser #mini { bottom: calc(var(--tab-h) + var(--pb) + 14px); }
+.in-browser #views { padding-bottom: calc(var(--tab-h) + var(--mini-h) + var(--pb) + 40px); }
+@media (max-height: 700px) { .art-slot { width: min(60%, 260px); margin: 2vh auto 2vh; } }
