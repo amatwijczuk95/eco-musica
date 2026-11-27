@@ -3,7 +3,7 @@
  * El reproductor de YouTube siempre queda visible (como portada), tal como piden sus términos. */
 (() => {
   'use strict';
-  const VERSION = '10';
+  const VERSION = '11';
 
   // ---------- Utilidades ----------
   const $ = (s, el = document) => el.querySelector(s);
@@ -278,6 +278,7 @@
       <button class="opt" data-a="pl">📁 Agregar a playlist</button>
       <button class="opt" data-a="artist">🎤 Más de ${esc(t.artist)}</button>
       <button class="opt" data-a="share">📤 Compartir</button>
+      <button class="opt" data-a="yt">▶️ Abrir en YouTube</button>
       ${ctx?.playlistId ? '<button class="opt" data-a="rm">🗑️ Quitar de esta playlist</button>' : ''}
     `, (s) => $$('.opt', s).forEach((b) => b.addEventListener('click', () => {
       const a = b.dataset.a;
@@ -287,6 +288,7 @@
       if (a === 'pl') return choosePlaylist(t);
       if (a === 'artist') { closeSheet(); setExpanded(false); show('search'); return runSearch(t.artist); }
       if (a === 'share') { closeSheet(); return shareTrack(t); }
+      if (a === 'yt') { closeSheet(); player?.pauseVideo?.(); return void window.open('https://www.youtube.com/watch?v=' + t.id, '_blank'); }
       if (a === 'rm') { const pl = state.playlists.find((p) => p.id === ctx.playlistId); pl.tracks = pl.tracks.filter((x) => x.id !== t.id); save(); openList('pl:' + pl.id); }
       closeSheet();
     })));
