@@ -3,7 +3,7 @@
  * El reproductor de YouTube siempre queda visible (como portada), tal como piden sus términos. */
 (() => {
   'use strict';
-  const VERSION = '11';
+  const VERSION = '12';
 
   // ---------- Utilidades ----------
   const $ = (s, el = document) => el.querySelector(s);
@@ -164,43 +164,71 @@
     else if (e.key === 'Escape') hideSuggest();
   });
 
+  // Filtro de búsqueda: "todo" (lo más relevante, con un empujón a lo reciente) o "nuevas" (último año).
+  let searchMode = store.get('searchMode', 'todo');
+  const markMode = () => $$('#search-modes .chip').forEach((c) => c.classList.toggle('on', c.dataset.m === searchMode));
+  markMode();
+  $$('#search-modes .chip').forEach((c) => c.addEventListener('click', () => {
+    searchMode = c.dataset.m; store.set('searchMode', searchMode); markMode();
+    const q = $('#search-input').value.trim(); if (q) search(q);
+  }));
+
+  // Reordena: respeta el orden de YouTube pero sube lo reciente y lo que tiene muchas vistas.
+  function rerank(tracks) {
+    const now = Date.now();
+    const scored = tracks.map((t, i) => {
+      const ageY = t.pub ? (now - Date.parse(t.pub)) / (365 * 864e5) : 10;
+      const fresh = ageY < 0.5 ? 8 : ageY < 1 ? 6 : ageY < 2 ? 4 : ageY < 4 ? 2 : 0;
+      const pop = t.views ? Math.min(Math.log10(t.views + 1), 9) : 0; // 0..9
+      return { t, s: (tracks.length - i) + fresh + pop * 0.8 };
+    });
+    return scored.sort((a, b) => b.s - a.s).map((x) => x.t);
+  }
+
   async function search(q) {
     const status = $('#search-status');
     if (!state.key) { status.textContent = 'Primero configurá tu clave de YouTube (ícono de ajustes en Inicio).'; openKeySheet(); return; }
     store.set('searches', [q, ...store.get('searches', []).filter((h) => h.toLowerCase() !== q.toLowerCase())].slice(0, 20));
+    const mode = searchMode;
+    const ckey = mode + ':' + q.toLowerCase();
     const cache = store.get('cache', {});
-    const hit = cache[q.toLowerCase()];
-    if (hit && Date.now() - hit.at < 12 * 3600e3) { // 12 h: no gasta cuota
+    const hit = cache[ckey];
+    if (hit && Date.now() - hit.at < 6 * 3600e3) { // 6 h: no gasta cuota
       lastResults = hit.items; status.textContent = ''; renderTracks($('#search-results'), lastResults); return;
     }
     status.textContent = '';
     $('#search-results').innerHTML = Array.from({ length: 8 }, () => '<li class="track skel"><div class="thumb"></div><div class="meta"><div class="bar" style="width:70%"></div><div class="bar" style="width:40%"></div></div></li>').join('');
     if (!navigator.onLine) { $('#search-results').innerHTML = ''; status.textContent = 'Sin conexión a internet.'; return; }
     try {
-      const p = new URLSearchParams({ part: 'snippet', type: 'video', videoCategoryId: '10', videoEmbeddable: 'true', maxResults: '25', q, key: state.key, safeSearch: 'none' });
-      const r = await fetch('https://www.googleapis.com/youtube/v3/search?' + p);
+      // Sin filtro de categoría "Música": muchos lanzamientos nuevos vienen en otras categorías y quedaban afuera.
+      const params = { part: 'snippet', type: 'video', videoEmbeddable: 'true', maxResults: '30', q, key: state.key, safeSearch: 'none', regionCode: 'AR', relevanceLanguage: 'es' };
+      if (mode === 'nuevas') params.publishedAfter = new Date(Date.now() - 365 * 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
+      const r = await fetch('https://www.googleapis.com/youtube/v3/search?' + new URLSearchParams(params));
       const data = await r.json();
       if (!r.ok) throw apiError(data, r.status);
-      const items = (data.items || []).filter((it) => it.id?.videoId);
-      lastResults = items.map((it) => ({
+      const items = (data.items || []).filter((it) => it.id?.videoId && it.snippet?.liveBroadcastContent !== 'upcoming');
+      let tracks = items.map((it) => ({
         id: it.id.videoId,
         title: cleanTitle(it.snippet.title),
         artist: cleanArtist(it.snippet.channelTitle),
         thumb: it.snippet.thumbnails?.high?.url || it.snippet.thumbnails?.medium?.url || `https://i.ytimg.com/vi/${it.id.videoId}/hqdefault.jpg`,
+        pub: it.snippet.publishedAt || '',
         dur: 0,
       }));
-      // Duraciones (cuesta 1 unidad de cuota)
-      if (lastResults.length) {
-        const pv = new URLSearchParams({ part: 'contentDetails', id: lastResults.map((t) => t.id).join(','), key: state.key });
-        fetch('https://www.googleapis.com/youtube/v3/videos?' + pv).then((r) => r.json()).then((d) => {
-          const map = Object.fromEntries((d.items || []).map((v) => [v.id, isoDur(v.contentDetails?.duration)]));
-          lastResults.forEach((t) => { t.dur = map[t.id] || 0; });
-          renderTracks($('#search-results'), lastResults);
-          saveCache(q, lastResults);
-        }).catch(() => {});
+      // Duración y vistas (1 unidad de cuota). Saca Shorts y videos muy cortos.
+      if (tracks.length) {
+        try {
+          const pv = new URLSearchParams({ part: 'contentDetails,statistics', id: tracks.map((t) => t.id).join(','), key: state.key });
+          const d = await (await fetch('https://www.googleapis.com/youtube/v3/videos?' + pv)).json();
+          const map = Object.fromEntries((d.items || []).map((v) => [v.id, v]));
+          tracks.forEach((t) => { const v = map[t.id]; t.dur = isoDur(v?.contentDetails?.duration); t.views = +(v?.statistics?.viewCount || 0); });
+          const ok = tracks.filter((t) => !t.dur || t.dur >= 70);
+          if (ok.length >= 5) tracks = ok;
+        } catch {}
       }
-      saveCache(q, lastResults);
-      status.textContent = lastResults.length ? '' : 'Sin resultados.';
+      lastResults = rerank(tracks).slice(0, 25).map(({ views, ...t }) => t);
+      saveCache(ckey, lastResults);
+      status.textContent = lastResults.length ? '' : (mode === 'nuevas' ? 'Sin resultados del último año. Probá con “Todo”.' : 'Sin resultados.');
       renderTracks($('#search-results'), lastResults);
     } catch (err) {
       $('#search-results').innerHTML = '';
@@ -209,7 +237,7 @@
   }
   function saveCache(q, items) {
     const cache = store.get('cache', {});
-    cache[q.toLowerCase()] = { at: Date.now(), items };
+    cache[q] = { at: Date.now(), items };
     const keys = Object.keys(cache).sort((a, b) => cache[b].at - cache[a].at);
     keys.slice(40).forEach((k) => delete cache[k]);
     store.set('cache', cache);
@@ -246,7 +274,7 @@
     ul.innerHTML = tracks.map((t, i) => `
       <li class="track ${state.current?.id === t.id ? 'playing' : ''}" data-i="${i}">
         <img class="thumb" src="${esc(t.thumb)}" alt="" loading="lazy">
-        <div class="meta"><p class="t"><span class="eq"><i></i><i></i><i></i></span>${esc(t.title)}</p><p class="a">${esc(t.artist)}${t.dur ? ' · ' + fmt(t.dur) : ''}</p></div>
+        <div class="meta"><p class="t"><span class="eq"><i></i><i></i><i></i></span>${esc(t.title)}</p><p class="a">${esc(t.artist)}${t.dur ? ' · ' + fmt(t.dur) : ''}${t.pub ? ' · ' + t.pub.slice(0, 4) : ''}</p></div>
         <button class="icon-btn more" aria-label="Más opciones"><svg viewBox="0 0 24 24"><path d="M12 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg></button>
       </li>`).join('');
     $$('.track', ul).forEach((li) => {

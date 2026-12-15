@@ -48,6 +48,7 @@ svg { width: 24px; height: 24px; fill: currentColor; display: block; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { background: var(--card); padding: 8px 14px; border-radius: 999px; font-size: 14px; white-space: nowrap; }
 .chip:active { background: var(--card-hi); }
+.chip.on { background: var(--accent); color: #000; font-weight: 600; }
 
 .section-title { font-size: 20px; margin: 18px 0 12px; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
